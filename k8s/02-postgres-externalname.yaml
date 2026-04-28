@@ -1,0 +1,25 @@
+# ============================================================
+# Service tipo ExternalName que apunta a PgBouncer externo.
+# Permite que los pods se conecten usando el nombre "postgres-service"
+# como si fuera un servicio dentro del cluster.
+#
+# IMPORTANTE: cambia "host-pgbouncer.example.local" por la IP o DNS
+# real de tu servidor PgBouncer/PostgreSQL.
+#
+# Si no usas PgBouncer, apunta directo al PostgreSQL en su puerto 5432
+# y ajusta DB_PORT en el ConfigMap.
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  labels:
+    app: myservicio
+    role: database
+spec:
+  type: ExternalName
+  externalName: host-pgbouncer.example.local
+  ports:
+    - port: 6432
+      targetPort: 6432
+      protocol: TCP

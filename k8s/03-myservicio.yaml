@@ -1,0 +1,126 @@
+# ============================================================
+# ReplicaSet de myservicio con Balanceador de Carga Nginx (Local)
+#
+# Arquitectura:
+#   [Cliente] -> [Nginx Ingress Controller] -> [Service ClusterIP] -> [Pods]
+#
+# Cambios respecto al YAML del taller original:
+#  - targetPort ahora apunta al puerto real de Spring Boot (8081),
+#    no al 80 (la app NO escucha en 80).
+#  - Se inyectan variables de entorno desde ConfigMap y Secret.
+#  - Se inyecta POD_NAME desde la propia metadata del pod (downward API),
+#    por si HOSTNAME no estuviera disponible.
+#  - Se anaden liveness y readiness probes (Actuator).
+#  - Resources subidos a un nivel realista para Spring Boot.
+#  - Ingress con anotaciones de rate limiting (defensa adicional
+#    contra peticiones masivas).
+# ============================================================
+
+# --- ReplicaSet (Pods de la aplicacion) ---
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: myservicio-replicaset
+  labels:
+    app: myservicio
+    tier: frontend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: myservicio
+  template:
+    metadata:
+      labels:
+        app: myservicio
+        tier: frontend
+    spec:
+      containers:
+        - name: myservicio
+          image: myservicio:v10
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            # Inyecta el nombre del pod como HOSTNAME (downward API).
+            # Asi cada log y cada respuesta dice de que pod viene.
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          envFrom:
+            - configMapRef:
+                name: myservicio-config
+            - secretRef:
+                name: myservicio-db-secret
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "384Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          # Liveness: si falla, K8s reinicia el contenedor
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8081
+            initialDelaySeconds: 40
+            periodSeconds: 15
+            failureThreshold: 3
+          # Readiness: si falla, el Service deja de mandarle trafico
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8081
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+---
+# --- Service tipo ClusterIP (acceso interno al ReplicaSet) ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myservicio-service
+  labels:
+    app: myservicio
+spec:
+  type: ClusterIP
+  selector:
+    app: myservicio
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 8081   # <-- puerto real donde escucha Spring Boot
+---
+# --- Ingress (Nginx Ingress Controller actua como balanceador) ---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: myservicio-ingress
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/load-balance: "round_robin"
+    # Rate limiting: defensa contra abuso desde un mismo cliente.
+    # Estos valores son por IP cliente.
+    nginx.ingress.kubernetes.io/limit-rps: "20"          # 20 req/seg
+    nginx.ingress.kubernetes.io/limit-connections: "10"  # 10 conexiones simultaneas
+    # Timeouts razonables
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "30"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: myservicio.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: myservicio-service
+                port:
+                  number: 80

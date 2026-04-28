@@ -1,0 +1,36 @@
+# ============================================================
+# ConfigMap: variables NO sensibles
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: myservicio-config
+  labels:
+    app: myservicio
+data:
+  SERVER_PORT: "8081"
+  SERVICE_NAME: "SERVICIO_K8S"
+  # Apunta a PgBouncer (ver diagrama del taller)
+  DB_HOST: "postgres-service"
+  DB_PORT: "6432"
+  DB_NAME: "persondb"
+  # HikariCP: max-size=2 por pod, segun el diagrama del taller
+  HIKARI_MAX_POOL: "2"
+  HIKARI_MIN_IDLE: "1"
+  HIKARI_CONN_TIMEOUT: "10000"
+---
+# ============================================================
+# Secret: credenciales de BD
+# Cambia estos valores antes de aplicar (estan en base64 abajo).
+# echo -n 'postgres' | base64  -> cG9zdGdyZXM=
+# ============================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: myservicio-db-secret
+  labels:
+    app: myservicio
+type: Opaque
+data:
+  DB_USER: cG9zdGdyZXM=       # postgres
+  DB_PASSWORD: cG9zdGdyZXM=   # postgres
